@@ -119,6 +119,22 @@ class CourseServiceTests {
     }
 
     @Test
+    void updateCourse_OwnerSuccess_WithTuitionFeeAndCapacityRecalculation() {
+        java.math.BigDecimal newFee = new java.math.BigDecimal("750.00");
+        UpdateCourseRequest req = new UpdateCourseRequest("Updated Title", "New Desc", 80, LocalDateTime.now().plusDays(20), CourseStatus.ACTIVE, newFee);
+        when(courseRepository.findById(1L)).thenReturn(Optional.of(sampleCourse));
+        when(courseRepository.save(any(Course.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CourseResponse res = courseService.updateCourse(1L, req, "instructor1", List.of(new SimpleGrantedAuthority("ROLE_INSTRUCTOR")));
+
+        assertNotNull(res);
+        assertEquals(new java.math.BigDecimal("750.00"), sampleCourse.getTuitionFee());
+        assertEquals(80, sampleCourse.getCapacity());
+        assertEquals(80, sampleCourse.getAvailableSeats());
+        verify(courseRepository, times(1)).save(any(Course.class));
+    }
+
+    @Test
     void updateCourse_AnotherInstructor_ThrowsForbidden() {
         UpdateCourseRequest req = new UpdateCourseRequest("Updated Title", "New Desc", 80, LocalDateTime.now().plusDays(20), CourseStatus.ACTIVE);
         when(courseRepository.findById(1L)).thenReturn(Optional.of(sampleCourse));

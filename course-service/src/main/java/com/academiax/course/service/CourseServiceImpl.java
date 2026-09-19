@@ -107,6 +107,12 @@ public class CourseServiceImpl implements CourseService {
         course.setCapacity(request.getCapacity());
         course.setAvailableSeats(newAvailable);
         course.setEnrollmentDeadline(request.getEnrollmentDeadline());
+        if (request.getTuitionFee() != null) {
+            if (request.getTuitionFee().compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                throw new IllegalArgumentException("Tuition fee must be greater than 0");
+            }
+            course.setTuitionFee(request.getTuitionFee());
+        }
         if (request.getStatus() != null) {
             course.setStatus(request.getStatus());
         }

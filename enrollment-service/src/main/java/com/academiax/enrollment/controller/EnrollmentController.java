@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Collection;
 import java.util.List;
 
 @RestController
@@ -42,11 +44,19 @@ public class EnrollmentController {
         return ResponseEntity.ok(enrollments);
     }
 
+    @GetMapping({"", "/"})
+    public ResponseEntity<List<EnrollmentResponse>> getAllEnrollments(Authentication authentication) {
+        Collection<? extends GrantedAuthority> authorities = authentication != null ? authentication.getAuthorities() : List.of();
+        List<EnrollmentResponse> enrollments = enrollmentService.getAllEnrollments(authorities);
+        return ResponseEntity.ok(enrollments);
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<EnrollmentResponse> getEnrollmentById(@PathVariable("id") Long id,
                                                                  Authentication authentication) {
         String username = authentication != null ? authentication.getName() : "anonymous";
-        EnrollmentResponse enrollment = enrollmentService.getEnrollmentById(id, username);
+        Collection<? extends GrantedAuthority> authorities = authentication != null ? authentication.getAuthorities() : List.of();
+        EnrollmentResponse enrollment = enrollmentService.getEnrollmentById(id, username, authorities);
         return ResponseEntity.ok(enrollment);
     }
 
@@ -54,7 +64,8 @@ public class EnrollmentController {
     public ResponseEntity<Void> cancelEnrollment(@PathVariable("id") Long id,
                                                   Authentication authentication) {
         String username = authentication != null ? authentication.getName() : "anonymous";
-        enrollmentService.cancelEnrollment(id, username);
+        Collection<? extends GrantedAuthority> authorities = authentication != null ? authentication.getAuthorities() : List.of();
+        enrollmentService.cancelEnrollment(id, username, authorities);
         return ResponseEntity.noContent().build();
     }
 }

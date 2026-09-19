@@ -11,10 +11,13 @@ import com.academiax.enrollment.exception.DuplicateEnrollmentException;
 import com.academiax.enrollment.exception.EnrollmentNotFoundException;
 import com.academiax.enrollment.repository.EnrollmentRepository;
 import feign.FeignException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -29,8 +32,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @org.springframework.beans.factory.annotation.Autowired
     public EnrollmentServiceImpl(EnrollmentRepository enrollmentRepository,
-                                 CourseClient courseClient,
-                                 @org.springframework.beans.factory.annotation.Autowired(required = false) com.academiax.enrollment.client.PaymentClient paymentClient) {
+                                  CourseClient courseClient,
+                                  @org.springframework.beans.factory.annotation.Autowired(required = false) com.academiax.enrollment.client.PaymentClient paymentClient) {
         this.enrollmentRepository = enrollmentRepository;
         this.courseClient = courseClient;
         this.paymentClient = paymentClient;
@@ -95,39 +98,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             try {
                 courseClient.releaseSeat(courseId);
             } catch (Exception releaseEx) {
-                // log compensation failure
             }
             throw ex;
-        }
-
-        if (paymentClient != null) {
-            try {
-                java.math.BigDecimal amount = (course.getTuitionFee() != null) ? course.getTuitionFee() : new java.math.BigDecimal("500.00");
-                com.academiax.enrollment.dto.ProcessPaymentRequest pReq = new com.academiax.enrollment.dto.ProcessPaymentRequest(
-                        savedEnrollment.getId(), studentUsername, courseId, amount, "INR"
-                );
-                com.academiax.enrollment.dto.PaymentResponseDto pRes = paymentClient.processPayment(pReq);
-
-                EnrollmentResponse resp = EnrollmentResponse.fromEntity(savedEnrollment);
-                if (pRes != null) {
-                    resp.setPaymentId(pRes.getId());
-                    resp.setPaymentStatus(pRes.getStatus());
-                    resp.setTransactionReference(pRes.getTransactionReference());
-                }
-                return resp;
-            } catch (Exception pEx) {
-                try {
-                    enrollmentRepository.delete(savedEnrollment);
-                } catch (Exception dEx) {
-                    // log delete failure
-                }
-                try {
-                    courseClient.releaseSeat(courseId);
-                } catch (Exception rEx) {
-                    // log release failure
-                }
-                throw new CourseUnavailableException("Payment processing failed: " + pEx.getMessage());
-            }
         }
 
         return EnrollmentResponse.fromEntity(savedEnrollment);
@@ -143,16 +115,25 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @Override
     @Transactional(readOnly = true)
-    public EnrollmentResponse getEnrollmentById(Long id, String studentUsername) {
-        Enrollment enrollment = enrollmentRepository.findByIdAndStudentUsername(id, studentUsername)
-                .orElseThrow(() -> new EnrollmentNotFoundException("Enrollment with id " + id + " not found for student " + studentUsername));
+    public EnrollmentResponse getEnrollmentById(Long id, String authenticatedUsername, Collection<? extends GrantedAuthority> authorities) {
+        Enrollment enrollment = enrollmentRepository.findById(id)
+                .orElseThrow(() -> new EnrollmentNotFoundException("Enrollment with id " + id + " does not exist"));
+
+        if (!isAdmin(authorities) && !enrollment.getStudentUsername().equalsIgnoreCase(authenticatedUsername)) {
+            throw new AccessDeniedException("You do not have permission to access this enrollment");
+        }
+
         return EnrollmentResponse.fromEntity(enrollment);
     }
 
     @Override
-    public void cancelEnrollment(Long id, String studentUsername) {
-        Enrollment enrollment = enrollmentRepository.findByIdAndStudentUsername(id, studentUsername)
-                .orElseThrow(() -> new EnrollmentNotFoundException("Enrollment with id " + id + " not found for student " + studentUsername));
+    public void cancelEnrollment(Long id, String authenticatedUsername, Collection<? extends GrantedAuthority> authorities) {
+        Enrollment enrollment = enrollmentRepository.findById(id)
+                .orElseThrow(() -> new EnrollmentNotFoundException("Enrollment with id " + id + " does not exist"));
+
+        if (!isAdmin(authorities) && !enrollment.getStudentUsername().equalsIgnoreCase(authenticatedUsername)) {
+            throw new AccessDeniedException("You do not have permission to cancel this enrollment");
+        }
 
         if (enrollment.getStatus() == EnrollmentStatus.CANCELLED) {
             return;
@@ -164,7 +145,23 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         try {
             courseClient.releaseSeat(enrollment.getCourseId());
         } catch (Exception e) {
-            // log release failure if needed
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<EnrollmentResponse> getAllEnrollments(Collection<? extends GrantedAuthority> authorities) {
+        if (!isAdmin(authorities)) {
+            throw new AccessDeniedException("Only Administrators can view all system enrollments");
+        }
+        return enrollmentRepository.findAll().stream()
+                .map(EnrollmentResponse::fromEntity)
+                .collect(Collectors.toList());
+    }
+
+    private boolean isAdmin(Collection<? extends GrantedAuthority> authorities) {
+        if (authorities == null) return false;
+        return authorities.stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
     }
 }

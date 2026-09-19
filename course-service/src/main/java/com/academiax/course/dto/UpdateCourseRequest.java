@@ -22,15 +22,22 @@ public class UpdateCourseRequest {
 
     private CourseStatus status;
 
+    private java.math.BigDecimal tuitionFee;
+
     public UpdateCourseRequest() {
     }
 
     public UpdateCourseRequest(String title, String description, Integer capacity, LocalDateTime enrollmentDeadline, CourseStatus status) {
+        this(title, description, capacity, enrollmentDeadline, status, null);
+    }
+
+    public UpdateCourseRequest(String title, String description, Integer capacity, LocalDateTime enrollmentDeadline, CourseStatus status, java.math.BigDecimal tuitionFee) {
         this.title = title;
         this.description = description;
         this.capacity = capacity;
         this.enrollmentDeadline = enrollmentDeadline;
         this.status = status;
+        this.tuitionFee = tuitionFee;
     }
 
     public String getTitle() {
@@ -71,5 +78,13 @@ public class UpdateCourseRequest {
 
     public void setStatus(CourseStatus status) {
         this.status = status;
+    }
+
+    public java.math.BigDecimal getTuitionFee() {
+        return tuitionFee;
+    }
+
+    public void setTuitionFee(java.math.BigDecimal tuitionFee) {
+        this.tuitionFee = tuitionFee;
     }
 }

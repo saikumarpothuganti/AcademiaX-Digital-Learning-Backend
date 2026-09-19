@@ -2,20 +2,44 @@ package com.academiax.auth.sso;
 
 import com.academiax.auth.dto.SsoUserInfo;
 import com.academiax.auth.entity.AuthProvider;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
+import com.google.api.client.http.javanet.NetHttpTransport;
+import com.google.api.client.json.gson.GsonFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.util.Base64;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Collections;
 
 @Service
 public class GoogleSsoProviderService implements SsoProviderService {
 
+    private static final Logger logger = LoggerFactory.getLogger(GoogleSsoProviderService.class);
+
     @Value("${app.auth.sso.google.client-id:mock-google-client-id}")
     private String googleClientId;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private GoogleIdTokenVerifier verifier;
+
+    private synchronized GoogleIdTokenVerifier getVerifier() {
+        if (verifier == null) {
+            GoogleIdTokenVerifier.Builder builder = new GoogleIdTokenVerifier.Builder(
+                    new NetHttpTransport(),
+                    GsonFactory.getDefaultInstance()
+            );
+            if (googleClientId != null && !googleClientId.isBlank() && !"mock-google-client-id".equals(googleClientId)) {
+                builder.setAudience(Collections.singletonList(googleClientId));
+            }
+            verifier = builder.build();
+        }
+        return verifier;
+    }
+
+    public void setVerifier(GoogleIdTokenVerifier verifier) {
+        this.verifier = verifier;
+    }
 
     @Override
     public AuthProvider getProvider() {
@@ -24,30 +48,32 @@ public class GoogleSsoProviderService implements SsoProviderService {
 
     @Override
     public SsoUserInfo verifyAndExtractUser(String idToken) {
+        if (idToken == null || idToken.isBlank()) {
+            throw new IllegalArgumentException("Google ID token cannot be null or empty");
+        }
+
         try {
-            // Check if JWT token has 3 parts (Header.Payload.Signature)
-            String[] parts = idToken.split("\\.");
-            if (parts.length >= 2) {
-                String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]));
-                JsonNode node = objectMapper.readTree(payloadJson);
+            GoogleIdToken googleIdToken = getVerifier().verify(idToken);
+            if (googleIdToken != null) {
+                GoogleIdToken.Payload payload = googleIdToken.getPayload();
+                String providerId = payload.getSubject();
+                String email = payload.getEmail();
+                Boolean emailVerified = payload.getEmailVerified();
+                String name = (String) payload.get("name");
+                String picture = (String) payload.get("picture");
 
-                String email = node.has("email") ? node.get("email").asText() : null;
-                String providerId = node.has("sub") ? node.get("sub").asText() : null;
-                String name = node.has("name") ? node.get("name").asText() : (email != null ? email.split("@")[0] : "GoogleUser");
-                String picture = node.has("picture") ? node.get("picture").asText() : null;
+                if (name == null && email != null) {
+                    name = email.split("@")[0];
+                }
 
-                if (email != null && providerId != null) {
+                if (email != null && providerId != null && (emailVerified == null || emailVerified)) {
                     return new SsoUserInfo(providerId, email, name, picture, AuthProvider.GOOGLE);
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            logger.warn("Cryptographic verification of Google ID token failed: {}", e.getMessage());
         }
 
-        // Fallback parser / mock verifier for local testing credentials
-        String providerId = "google_" + Math.abs(idToken.hashCode());
-        String email = idToken.contains("@") ? idToken : "google_user_" + providerId + "@gmail.com";
-        String name = "Google User " + providerId.substring(Math.max(0, providerId.length() - 4));
-
-        return new SsoUserInfo(providerId, email, name, null, AuthProvider.GOOGLE);
+        throw new IllegalArgumentException("Invalid, unverified, or expired Google ID token");
     }
 }

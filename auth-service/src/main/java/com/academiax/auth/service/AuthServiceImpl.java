@@ -98,6 +98,10 @@ public class AuthServiceImpl implements AuthService {
             throw new BadCredentialsException("Invalid username or password");
         }
 
+        if (user.getAuthProvider() == AuthProvider.LOCAL && !user.isEmailVerified()) {
+            throw new org.springframework.security.authentication.DisabledException("Please verify your email address before logging in.");
+        }
+
         String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
         long expiresInSeconds = jwtTokenProvider.getExpirationMs() / 1000;
 

@@ -20,6 +20,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -155,42 +157,26 @@ class EnrollmentServiceTests {
     }
 
     @Test
-    void createEnrollment_PaymentSuccess_PopulatesPaymentDetails() {
+    void createEnrollment_DoesNotAutomaticallyCreatePayment() {
         CreateEnrollmentRequest req = new CreateEnrollmentRequest(1L);
-        com.academiax.enrollment.dto.PaymentResponseDto pRes = new com.academiax.enrollment.dto.PaymentResponseDto(
-                55L, 10L, "student1", 1L, new java.math.BigDecimal("500.00"), "INR", "SUCCESS", "TXN-777", LocalDateTime.now(), LocalDateTime.now()
-        );
 
         when(enrollmentRepository.existsByStudentUsernameAndCourseIdAndStatus("student1", 1L, EnrollmentStatus.ENROLLED)).thenReturn(false);
         when(courseClient.getCourseById(1L)).thenReturn(sampleCourse);
         when(courseClient.reserveSeat(1L)).thenReturn(ResponseEntity.ok().build());
         when(enrollmentRepository.findByStudentUsernameAndCourseId("student1", 1L)).thenReturn(Optional.empty());
         when(enrollmentRepository.save(any(Enrollment.class))).thenReturn(sampleEnrollment);
-        when(paymentClient.processPayment(any())).thenReturn(pRes);
 
         EnrollmentResponse response = enrollmentService.createEnrollment(req, "student1");
 
         assertNotNull(response);
-        assertEquals(55L, response.getPaymentId());
-        assertEquals("SUCCESS", response.getPaymentStatus());
-        assertEquals("TXN-777", response.getTransactionReference());
-    }
+        assertEquals(10L, response.getId());
+        assertNull(response.getPaymentId());
+        assertNull(response.getPaymentStatus());
+        assertNull(response.getTransactionReference());
 
-    @Test
-    void createEnrollment_PaymentFails_CompensatesReleaseSeatAndDeleteEnrollment() {
-        CreateEnrollmentRequest req = new CreateEnrollmentRequest(1L);
-
-        when(enrollmentRepository.existsByStudentUsernameAndCourseIdAndStatus("student1", 1L, EnrollmentStatus.ENROLLED)).thenReturn(false);
-        when(courseClient.getCourseById(1L)).thenReturn(sampleCourse);
-        when(courseClient.reserveSeat(1L)).thenReturn(ResponseEntity.ok().build());
-        when(enrollmentRepository.findByStudentUsernameAndCourseId("student1", 1L)).thenReturn(Optional.empty());
-        when(enrollmentRepository.save(any(Enrollment.class))).thenReturn(sampleEnrollment);
-        when(paymentClient.processPayment(any())).thenThrow(new RuntimeException("Payment Gateway Error"));
-
-        assertThrows(CourseUnavailableException.class, () -> enrollmentService.createEnrollment(req, "student1"));
-
-        verify(enrollmentRepository, times(1)).delete(sampleEnrollment);
-        verify(courseClient, times(1)).releaseSeat(1L);
+        verify(courseClient, times(1)).reserveSeat(1L);
+        verify(enrollmentRepository, times(1)).save(any(Enrollment.class));
+        verifyNoInteractions(paymentClient);
     }
 
     @Test
@@ -204,10 +190,27 @@ class EnrollmentServiceTests {
     }
 
     @Test
-    void getEnrollmentById_Success() {
-        when(enrollmentRepository.findByIdAndStudentUsername(10L, "student1")).thenReturn(Optional.of(sampleEnrollment));
+    void getEnrollmentById_OwnEnrollment_Success() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
 
-        EnrollmentResponse response = enrollmentService.getEnrollmentById(10L, "student1");
+        EnrollmentResponse response = enrollmentService.getEnrollmentById(10L, "student1", List.of(new SimpleGrantedAuthority("ROLE_STUDENT")));
+
+        assertNotNull(response);
+        assertEquals(10L, response.getId());
+    }
+
+    @Test
+    void getEnrollmentById_AnotherStudent_ThrowsForbidden() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
+
+        assertThrows(AccessDeniedException.class, () -> enrollmentService.getEnrollmentById(10L, "student2", List.of(new SimpleGrantedAuthority("ROLE_STUDENT"))));
+    }
+
+    @Test
+    void getEnrollmentById_AdminAccess_Success() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
+
+        EnrollmentResponse response = enrollmentService.getEnrollmentById(10L, "adminUser", List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
 
         assertNotNull(response);
         assertEquals(10L, response.getId());
@@ -215,31 +218,55 @@ class EnrollmentServiceTests {
 
     @Test
     void getEnrollmentById_NotFound_ThrowsException() {
-        when(enrollmentRepository.findByIdAndStudentUsername(99L, "student1")).thenReturn(Optional.empty());
+        when(enrollmentRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThrows(EnrollmentNotFoundException.class, () -> enrollmentService.getEnrollmentById(99L, "student1"));
+        assertThrows(EnrollmentNotFoundException.class, () -> enrollmentService.getEnrollmentById(99L, "student1", List.of(new SimpleGrantedAuthority("ROLE_STUDENT"))));
     }
 
     @Test
-    void cancelEnrollment_Success_ReleasesSeat() {
-        when(enrollmentRepository.findByIdAndStudentUsername(10L, "student1")).thenReturn(Optional.of(sampleEnrollment));
+    void cancelEnrollment_OwnEnrollment_Success() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
         when(enrollmentRepository.save(any(Enrollment.class))).thenReturn(sampleEnrollment);
         when(courseClient.releaseSeat(1L)).thenReturn(ResponseEntity.ok().build());
 
-        enrollmentService.cancelEnrollment(10L, "student1");
+        enrollmentService.cancelEnrollment(10L, "student1", List.of(new SimpleGrantedAuthority("ROLE_STUDENT")));
 
         assertEquals(EnrollmentStatus.CANCELLED, sampleEnrollment.getStatus());
         verify(courseClient, times(1)).releaseSeat(1L);
     }
 
     @Test
-    void cancelEnrollment_AlreadyCancelled_Noop() {
-        sampleEnrollment.setStatus(EnrollmentStatus.CANCELLED);
-        when(enrollmentRepository.findByIdAndStudentUsername(10L, "student1")).thenReturn(Optional.of(sampleEnrollment));
+    void cancelEnrollment_AnotherStudent_ThrowsForbidden() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
 
-        enrollmentService.cancelEnrollment(10L, "student1");
+        assertThrows(AccessDeniedException.class, () -> enrollmentService.cancelEnrollment(10L, "student2", List.of(new SimpleGrantedAuthority("ROLE_STUDENT"))));
+    }
 
-        verify(courseClient, never()).releaseSeat(anyLong());
-        verify(enrollmentRepository, never()).save(any(Enrollment.class));
+    @Test
+    void cancelEnrollment_AdminAccess_Success() {
+        when(enrollmentRepository.findById(10L)).thenReturn(Optional.of(sampleEnrollment));
+        when(enrollmentRepository.save(any(Enrollment.class))).thenReturn(sampleEnrollment);
+        when(courseClient.releaseSeat(1L)).thenReturn(ResponseEntity.ok().build());
+
+        enrollmentService.cancelEnrollment(10L, "adminUser", List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+
+        assertEquals(EnrollmentStatus.CANCELLED, sampleEnrollment.getStatus());
+        verify(courseClient, times(1)).releaseSeat(1L);
+    }
+
+    @Test
+    void getAllEnrollments_AdminAccess_Success() {
+        when(enrollmentRepository.findAll()).thenReturn(List.of(sampleEnrollment));
+
+        List<EnrollmentResponse> responses = enrollmentService.getAllEnrollments(List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+
+        assertNotNull(responses);
+        assertEquals(1, responses.size());
+        assertEquals("student1", responses.get(0).getStudentUsername());
+    }
+
+    @Test
+    void getAllEnrollments_StudentRole_ThrowsForbidden() {
+        assertThrows(AccessDeniedException.class, () -> enrollmentService.getAllEnrollments(List.of(new SimpleGrantedAuthority("ROLE_STUDENT"))));
     }
 }

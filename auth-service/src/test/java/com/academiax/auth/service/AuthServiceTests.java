@@ -18,6 +18,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -102,6 +103,7 @@ class AuthServiceTests {
     @Test
     void loginUser_Success() {
         User user = new User("student1", "student1@example.com", "$2a$10$hashedpassword", Role.STUDENT);
+        user.setEmailVerified(true);
         when(userRepository.findByUsername("student1")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("Password123", "$2a$10$hashedpassword")).thenReturn(true);
         when(jwtTokenProvider.generateToken("student1", Role.STUDENT)).thenReturn("mock.jwt.token");
@@ -115,6 +117,19 @@ class AuthServiceTests {
         assertEquals(3600L, response.getExpiresIn());
         assertEquals("student1", response.getUsername());
         assertEquals(Role.STUDENT, response.getRole());
+    }
+
+    @Test
+    void loginUser_UnverifiedLocalUser_ThrowsDisabledException() {
+        User user = new User("student1", "student1@example.com", "$2a$10$hashedpassword", Role.STUDENT);
+        user.setEmailVerified(false);
+        when(userRepository.findByUsername("student1")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password123", "$2a$10$hashedpassword")).thenReturn(true);
+
+        DisabledException ex = assertThrows(DisabledException.class,
+                () -> authService.loginUser(loginRequest));
+
+        assertTrue(ex.getMessage().contains("Please verify your email address"));
     }
 
     @Test

@@ -228,6 +228,14 @@ class PaymentServiceTests {
     }
 
     @Test
+    void getPaymentByEnrollmentId_ForbiddenForOtherStudent() {
+        Payment payment = new Payment(1L, 100L, "student1", 10L, new BigDecimal("500.00"), "INR", PaymentStatus.SUCCESS, "TXN-12345");
+        when(paymentRepository.findByEnrollmentId(100L)).thenReturn(Optional.of(payment));
+
+        assertThrows(AccessDeniedException.class, () -> paymentService.getPaymentByEnrollmentId(100L, "otherstudent", studentAuthorities));
+    }
+
+    @Test
     void getStudentPayments_Success() {
         Payment payment = new Payment(1L, 100L, "student1", 10L, new BigDecimal("500.00"), "INR", PaymentStatus.SUCCESS, "TXN-12345");
         when(paymentRepository.findByStudentUsername("student1")).thenReturn(List.of(payment));

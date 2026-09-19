@@ -19,6 +19,13 @@ class JwtTokenProviderTests {
     }
 
     @Test
+    void validateConfiguration_MissingSecret_ThrowsIllegalStateException() {
+        JwtTokenProvider unconfiguredProvider = new JwtTokenProvider();
+        IllegalStateException ex = assertThrows(IllegalStateException.class, unconfiguredProvider::validateConfiguration);
+        assertTrue(ex.getMessage().contains("JWT Secret is not configured"));
+    }
+
+    @Test
     void generateToken_And_ExtractClaims_Success() {
         String token = jwtTokenProvider.generateToken("testuser", Role.INSTRUCTOR);
 
