@@ -36,6 +36,12 @@ class AuthServiceTests {
     @Mock
     private JwtTokenProvider jwtTokenProvider;
 
+    @Mock
+    private com.academiax.auth.email.EmailService emailService;
+
+    @Mock
+    private com.academiax.auth.sso.SsoProviderFactory ssoProviderFactory;
+
     @InjectMocks
     private AuthServiceImpl authService;
 
@@ -61,7 +67,7 @@ class AuthServiceTests {
         RegisterResponse response = authService.registerUser(registerRequest);
 
         assertNotNull(response);
-        assertEquals("User registered successfully", response.getMessage());
+        assertTrue(response.getMessage().contains("User registered successfully"));
         assertEquals("student1", response.getUsername());
         assertEquals(Role.STUDENT, response.getRole());
 

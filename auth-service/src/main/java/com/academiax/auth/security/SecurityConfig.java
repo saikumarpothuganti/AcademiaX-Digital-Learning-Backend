@@ -73,7 +73,7 @@ public class SecurityConfig {
                 .accessDeniedHandler(customAccessDeniedHandler())
             )
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/register", "/login", "/health").permitAll()
+                .requestMatchers("/register", "/login", "/health", "/forgot-password", "/reset-password", "/verify-email", "/oauth2/**", "/logout").permitAll()
                 .requestMatchers("/student/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
                 .requestMatchers("/instructor/**").hasAnyAuthority("ROLE_INSTRUCTOR", "INSTRUCTOR")
                 .requestMatchers("/admin/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
