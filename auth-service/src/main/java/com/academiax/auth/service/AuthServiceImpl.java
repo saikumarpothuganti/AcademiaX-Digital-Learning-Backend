@@ -1,218 +1,151 @@
 package com.academiax.auth.service;
 
-import com.academiax.auth.dto.AuthResponse;
-import com.academiax.auth.dto.ForgotPasswordRequest;
-import com.academiax.auth.dto.LoginRequest;
-import com.academiax.auth.dto.MessageResponse;
-import com.academiax.auth.dto.RegisterRequest;
-import com.academiax.auth.dto.RegisterResponse;
-import com.academiax.auth.dto.ResetPasswordRequest;
-import com.academiax.auth.dto.SsoLoginRequest;
-import com.academiax.auth.dto.SsoUserInfo;
-import com.academiax.auth.email.EmailService;
+import com.academiax.auth.dto.*;
 import com.academiax.auth.entity.AuthProvider;
 import com.academiax.auth.entity.Role;
-import com.academiax.auth.entity.User;
-import com.academiax.auth.exception.UserAlreadyExistsException;
-import com.academiax.auth.repository.UserRepository;
-import com.academiax.auth.security.JwtTokenProvider;
-import com.academiax.auth.sso.SsoProviderFactory;
-import com.academiax.auth.sso.SsoProviderService;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestTemplate;
 
-import java.time.LocalDateTime;
-import java.util.UUID;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class AuthServiceImpl implements AuthService {
 
-    private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final JwtTokenProvider jwtTokenProvider;
-    private final EmailService emailService;
-    private final SsoProviderFactory ssoProviderFactory;
+    private final String keycloakIssuerUri;
 
-    @Autowired
-    public AuthServiceImpl(UserRepository userRepository,
-                           PasswordEncoder passwordEncoder,
-                           JwtTokenProvider jwtTokenProvider,
-                           EmailService emailService,
-                           SsoProviderFactory ssoProviderFactory) {
-        this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtTokenProvider = jwtTokenProvider;
-        this.emailService = emailService;
-        this.ssoProviderFactory = ssoProviderFactory;
+    private final String clientId = "academiax-frontend";
+    private final RestTemplate restTemplate = new RestTemplate();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public AuthServiceImpl(@Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:http://localhost:8085/realms/academiax}") String keycloakIssuerUri) {
+        this.keycloakIssuerUri = keycloakIssuerUri;
     }
 
     @Override
-    @Transactional
-    public RegisterResponse registerUser(RegisterRequest registerRequest) {
-        if (userRepository.existsByUsername(registerRequest.getUsername())) {
-            throw new UserAlreadyExistsException("Username is already taken");
-        }
-
-        if (userRepository.existsByEmail(registerRequest.getEmail())) {
-            throw new UserAlreadyExistsException("Email is already registered");
-        }
-
-        String encodedPassword = passwordEncoder.encode(registerRequest.getPassword());
-
-        User user = new User(
-                registerRequest.getUsername(),
-                registerRequest.getEmail(),
-                encodedPassword,
-                registerRequest.getRole()
-        );
-
-        String verifyToken = UUID.randomUUID().toString();
-        user.setVerificationToken(verifyToken);
-        user.setVerificationTokenExpiry(LocalDateTime.now().plusHours(24));
-
-        User savedUser = userRepository.save(user);
-
-        try {
-            emailService.sendVerificationEmail(savedUser.getEmail(), verifyToken);
-        } catch (Exception ignored) {
-        }
-
-        return new RegisterResponse(
-                "User registered successfully. Please check your email to verify your account.",
-                savedUser.getUsername(),
-                savedUser.getRole()
-        );
-    }
-
-    @Override
-    @Transactional(readOnly = true)
     public AuthResponse loginUser(LoginRequest loginRequest) {
-        User user = userRepository.findByUsername(loginRequest.getUsername())
-                .or(() -> userRepository.findByEmail(loginRequest.getUsername()))
-                .orElseThrow(() -> new BadCredentialsException("Invalid username or password"));
+        try {
+            String tokenUrl = keycloakIssuerUri + "/protocol/openid-connect/token";
 
-        if (!passwordEncoder.matches(loginRequest.getPassword(), user.getPassword())) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+
+            MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
+            body.add("client_id", clientId);
+            body.add("grant_type", "password");
+            body.add("username", loginRequest.getUsername());
+            body.add("password", loginRequest.getPassword());
+
+            HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(body, headers);
+            ResponseEntity<Map> response = restTemplate.postForEntity(tokenUrl, request, Map.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                Map<String, Object> responseBody = response.getBody();
+                String accessToken = (String) responseBody.get("access_token");
+                Integer expiresIn = (Integer) responseBody.get("expires_in");
+                
+                // Parse JWT to extract roles and username
+                String[] chunks = accessToken.split("\\.");
+                String payload = new String(Base64.getUrlDecoder().decode(chunks[1]));
+                Map<String, Object> claims = objectMapper.readValue(payload, Map.class);
+                
+                String preferredUsername = (String) claims.get("preferred_username");
+                Map<String, Object> realmAccess = (Map<String, Object>) claims.get("realm_access");
+                List<String> roles = (List<String>) realmAccess.get("roles");
+                
+                Role highestRole = Role.STUDENT;
+                if (roles.contains("ADMIN")) highestRole = Role.ADMIN;
+                else if (roles.contains("INSTRUCTOR")) highestRole = Role.INSTRUCTOR;
+                
+                return new AuthResponse(
+                        accessToken,
+                        expiresIn != null ? expiresIn : 3600,
+                        preferredUsername,
+                        highestRole
+                );
+            }
             throw new BadCredentialsException("Invalid username or password");
+        } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.BadRequest e) {
+            throw new BadCredentialsException("Invalid username or password");
+        } catch (Exception e) {
+            throw new RuntimeException("Authentication failed", e);
         }
-
-        if (user.getAuthProvider() == AuthProvider.LOCAL && !user.isEmailVerified()) {
-            throw new org.springframework.security.authentication.DisabledException("Please verify your email address before logging in.");
-        }
-
-        String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
-        long expiresInSeconds = jwtTokenProvider.getExpirationMs() / 1000;
-
-        return new AuthResponse(
-                token,
-                expiresInSeconds,
-                user.getUsername(),
-                user.getRole()
-        );
     }
 
     @Override
-    @Transactional
+    public RegisterResponse registerUser(RegisterRequest registerRequest) {
+        // First get admin token to create user
+        try {
+            String adminTokenUrl = keycloakIssuerUri + "/protocol/openid-connect/token";
+            
+            HttpHeaders tokenHeaders = new HttpHeaders();
+            tokenHeaders.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+            MultiValueMap<String, String> tokenBody = new LinkedMultiValueMap<>();
+            tokenBody.add("client_id", "academiax-backend");
+            tokenBody.add("grant_type", "client_credentials");
+            tokenBody.add("client_secret", System.getenv().getOrDefault("KEYCLOAK_BACKEND_SECRET", "backend-secret"));
+            
+            ResponseEntity<Map> tokenResponse = restTemplate.postForEntity(adminTokenUrl, new HttpEntity<>(tokenBody, tokenHeaders), Map.class);
+            String adminToken = (String) tokenResponse.getBody().get("access_token");
+            
+            // Create User
+            String usersUrl = keycloakIssuerUri + "/users";
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(adminToken);
+            
+            Map<String, Object> credential = Map.of(
+                "type", "password",
+                "value", registerRequest.getPassword(),
+                "temporary", false
+            );
+            
+            Map<String, Object> userBody = Map.of(
+                "username", registerRequest.getUsername(),
+                "email", registerRequest.getEmail(),
+                "enabled", true,
+                "credentials", List.of(credential),
+                "realmRoles", List.of("STUDENT")
+            );
+            
+            restTemplate.postForEntity(usersUrl, new HttpEntity<>(userBody, headers), String.class);
+            
+            return new RegisterResponse(
+                    "User registered successfully. Please log in.",
+                    registerRequest.getUsername(),
+                    Role.STUDENT
+            );
+        } catch (Exception e) {
+            throw new RuntimeException("Registration failed: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElse(null);
-
-        if (user != null) {
-            String resetToken = UUID.randomUUID().toString();
-            user.setPasswordResetToken(resetToken);
-            user.setPasswordResetTokenExpiry(LocalDateTime.now().plusHours(1));
-            userRepository.save(user);
-
-            try {
-                emailService.sendPasswordResetEmail(user.getEmail(), resetToken);
-            } catch (Exception ignored) {
-            }
-        }
-
-        // Always return success message to prevent user enumeration attacks
-        return new MessageResponse("If the email exists in our system, a password reset link has been sent.");
+        return new MessageResponse("Password reset is currently unavailable.");
     }
 
     @Override
-    @Transactional
     public MessageResponse resetPassword(ResetPasswordRequest request) {
-        User user = userRepository.findByPasswordResetToken(request.getToken())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid or expired password reset token"));
-
-        if (user.getPasswordResetTokenExpiry() != null && user.getPasswordResetTokenExpiry().isBefore(LocalDateTime.now())) {
-            throw new IllegalArgumentException("Password reset token has expired");
-        }
-
-        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-        user.setPasswordResetToken(null);
-        user.setPasswordResetTokenExpiry(null);
-        userRepository.save(user);
-
-        return new MessageResponse("Password has been reset successfully. You can now log in with your new password.");
+        return new MessageResponse("Password reset is currently unavailable.");
     }
 
     @Override
-    @Transactional
     public MessageResponse verifyEmail(String token) {
-        User user = userRepository.findByVerificationToken(token)
-                .orElseThrow(() -> new IllegalArgumentException("Invalid or expired email verification token"));
-
-        if (user.getVerificationTokenExpiry() != null && user.getVerificationTokenExpiry().isBefore(LocalDateTime.now())) {
-            throw new IllegalArgumentException("Verification token has expired");
-        }
-
-        user.setEmailVerified(true);
-        user.setVerificationToken(null);
-        user.setVerificationTokenExpiry(null);
-        userRepository.save(user);
-
-        return new MessageResponse("Email verified successfully! Your account is active.");
+        return new MessageResponse("Email verification handled by Keycloak.");
     }
 
     @Override
-    @Transactional
     public AuthResponse ssoLogin(SsoLoginRequest request, AuthProvider provider) {
-        SsoProviderService ssoService = ssoProviderFactory.getService(provider);
-        SsoUserInfo ssoUser = ssoService.verifyAndExtractUser(request.getIdToken());
-
-        User user = userRepository.findByAuthProviderAndProviderId(provider, ssoUser.getProviderId())
-                .or(() -> userRepository.findByEmail(ssoUser.getEmail()))
-                .orElseGet(() -> {
-                    String baseUsername = ssoUser.getEmail().split("@")[0].replaceAll("[^a-zA-Z0-9_]", "_");
-                    String username = baseUsername;
-                    int count = 1;
-                    while (userRepository.existsByUsername(username)) {
-                        username = baseUsername + "_" + count++;
-                    }
-
-                    Role role = request.getRole() != null ? request.getRole() : Role.STUDENT;
-                    String dummyPassword = passwordEncoder.encode(UUID.randomUUID().toString());
-
-                    User newUser = new User(username, ssoUser.getEmail(), dummyPassword, role, provider, ssoUser.getProviderId());
-                    newUser.setAvatarUrl(ssoUser.getPictureUrl());
-                    return userRepository.save(newUser);
-                });
-
-        if (user.getAuthProvider() == AuthProvider.LOCAL) {
-            user.setAuthProvider(provider);
-            user.setProviderId(ssoUser.getProviderId());
-            if (ssoUser.getPictureUrl() != null) {
-                user.setAvatarUrl(ssoUser.getPictureUrl());
-            }
-            user.setEmailVerified(true);
-            userRepository.save(user);
-        }
-
-        String jwt = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
-        long expiresInSeconds = jwtTokenProvider.getExpirationMs() / 1000;
-
-        return new AuthResponse(
-                jwt,
-                expiresInSeconds,
-                user.getUsername(),
-                user.getRole()
-        );
+        // The frontend will handle SSO directly using Keycloak redirect
+        throw new UnsupportedOperationException("SSO login should be handled by Keycloak redirect");
     }
 }

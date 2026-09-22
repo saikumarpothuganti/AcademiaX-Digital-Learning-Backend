@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.util.StringUtils;
 
 import javax.crypto.Mac;
@@ -21,6 +22,7 @@ import java.util.Base64;
 import java.util.UUID;
 
 @Component
+@ConditionalOnProperty(name = "payment.gateway", havingValue = "razorpay")
 public class RazorpayPaymentGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(RazorpayPaymentGateway.class);
