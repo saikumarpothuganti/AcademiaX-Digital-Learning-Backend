@@ -1,0 +1,12 @@
+**/.git
+**/target
+**/.mvn
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+**/*.bak
+**/*.sql
+**/*.dump
+.idea
+*.iml

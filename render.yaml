@@ -1,0 +1,227 @@
+version: "1"
+
+# Render Blueprint for AcademiaX Digital Learning Backend
+#
+# IMPORTANT PRE-SYNC CHECKS:
+# 1. Region: All 6 services MUST use the exact same region as your existing Render PostgreSQL
+#    resource (`academiax-db`). Check Render Dashboard -> `academiax-db` -> Info/Settings,
+#    and replace `oregon` below if `academiax-db` is in another region.
+# 2. Existing Database (`academiax-db`): Render Blueprints cannot safely reference an unmanaged
+#    pre-existing database via `fromDatabase` without declaring it in `databases:` (which risks
+#    duplicating or conflicting with unknown DB metadata). Therefore `DB_HOST`, `DB_PORT`,
+#    `DB_USERNAME`, and `DB_PASSWORD` use `sync: false` so you connect safely to `academiax-db`
+#    without provisioning a second PostgreSQL instance.
+# 3. Paid Plan Requirement: `type: pserv` (Private Services) requires a paid Render plan
+#    (`starter` or higher); Render Free tier does not support Private Services.
+
+services:
+  - type: pserv
+    name: academiax-eureka-server
+    runtime: docker
+    dockerfilePath: ./eureka-server/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8761"
+
+  - type: pserv
+    name: academiax-auth-service
+    runtime: docker
+    dockerfilePath: ./auth-service/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8081"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        value: auth_db
+      - key: DB_SSLMODE
+        value: require
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: EUREKA_HOST
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: host
+      - key: EUREKA_PORT
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: port
+      - key: EUREKA_PREFER_IP
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRATION_MS
+        value: "3600000"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+
+  - type: pserv
+    name: academiax-course-service
+    runtime: docker
+    dockerfilePath: ./course-service/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8082"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        value: course_db
+      - key: DB_SSLMODE
+        value: require
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: EUREKA_HOST
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: host
+      - key: EUREKA_PORT
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: port
+      - key: EUREKA_PREFER_IP
+        value: "false"
+      - key: JWT_SECRET
+        fromService:
+          type: pserv
+          name: academiax-auth-service
+          envVarKey: JWT_SECRET
+
+  - type: pserv
+    name: academiax-enrollment-service
+    runtime: docker
+    dockerfilePath: ./enrollment-service/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8083"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        value: enrollment_db
+      - key: DB_SSLMODE
+        value: require
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: EUREKA_HOST
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: host
+      - key: EUREKA_PORT
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: port
+      - key: EUREKA_PREFER_IP
+        value: "false"
+      - key: JWT_SECRET
+        fromService:
+          type: pserv
+          name: academiax-auth-service
+          envVarKey: JWT_SECRET
+
+  - type: pserv
+    name: academiax-payment-service
+    runtime: docker
+    dockerfilePath: ./payment-service/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8084"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        value: payment_db
+      - key: DB_SSLMODE
+        value: require
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: EUREKA_HOST
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: host
+      - key: EUREKA_PORT
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: port
+      - key: EUREKA_PREFER_IP
+        value: "false"
+      - key: JWT_SECRET
+        fromService:
+          type: pserv
+          name: academiax-auth-service
+          envVarKey: JWT_SECRET
+
+  - type: web
+    name: academiax-api-gateway
+    runtime: docker
+    dockerfilePath: ./api-gateway/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: EUREKA_HOST
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: host
+      - key: EUREKA_PORT
+        fromService:
+          type: pserv
+          name: academiax-eureka-server
+          property: port
+      - key: EUREKA_PREFER_IP
+        value: "true"
+      - key: FRONTEND_URL
+        sync: false
+
+# Optional supported PostgreSQL Blueprint block (only if provisioning a NEW Blueprint-managed DB;
+# left commented out so existing `academiax-db` is reused without creating a duplicate database):
+# databases:
+#   - name: academiax-db
+#     plan: basic-256mb
+#     region: oregon
+#     databaseName: academiax_main
+#     user: academiax
