@@ -1,5 +1,6 @@
 package com.academiax.course.controller;
 
+import com.academiax.course.dto.CourseResponse;
 import com.academiax.course.dto.CreateCourseRequest;
 import com.academiax.course.dto.UpdateCourseRequest;
 import com.academiax.course.entity.Course;
@@ -25,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {"eureka.client.enabled=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@org.junit.jupiter.api.Disabled("Disabled legacy local JWT tests")
+// Re-enabled for native JWT security verification
 class CourseControllerSecurityTests {
 
     @Autowired
@@ -195,7 +196,7 @@ class CourseControllerSecurityTests {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
 
-        Course created = objectMapper.readValue(responseStr, Course.class);
+        CourseResponse created = objectMapper.readValue(responseStr, CourseResponse.class);
 
         UpdateCourseRequest updateReq = new UpdateCourseRequest("Admin Course Updated", "Desc Updated", 120, LocalDateTime.now().plusDays(30), CourseStatus.ACTIVE);
         mockMvc.perform(put("/" + created.getId())

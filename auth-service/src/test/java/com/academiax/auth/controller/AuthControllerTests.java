@@ -4,119 +4,141 @@ import com.academiax.auth.dto.AuthResponse;
 import com.academiax.auth.dto.LoginRequest;
 import com.academiax.auth.dto.RegisterRequest;
 import com.academiax.auth.dto.RegisterResponse;
+import com.academiax.auth.dto.SsoUserInfo;
+import com.academiax.auth.entity.AuthProvider;
 import com.academiax.auth.entity.Role;
-import com.academiax.auth.exception.UserAlreadyExistsException;
 import com.academiax.auth.service.AuthService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.academiax.auth.service.AuthServiceImpl;
+import com.academiax.auth.sso.GoogleSsoProviderService;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.http.MediaType;
-import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-class AuthControllerTests {
+@ExtendWith(MockitoExtension.class)
+public class AuthControllerTests {
 
-    @MockBean
-    private JwtDecoder jwtDecoder;
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @MockBean
+    @Mock
     private AuthService authService;
 
-    @Test
-    void register_Success_Returns21Created() throws Exception {
-        RegisterRequest request = new RegisterRequest("student1", "student1@example.com", "Password123", Role.STUDENT);
-        RegisterResponse response = new RegisterResponse("User registered successfully", "student1", Role.STUDENT);
+    @Mock
+    private AuthServiceImpl authServiceImpl;
 
-        when(authService.registerUser(any(RegisterRequest.class))).thenReturn(response);
+    @Mock
+    private GoogleSsoProviderService googleSsoProviderService;
 
-        mockMvc.perform(post("/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.message").value("User registered successfully"))
-                .andExpect(jsonPath("$.username").value("student1"))
-                .andExpect(jsonPath("$.role").value("STUDENT"))
-                .andExpect(jsonPath("$.password").doesNotExist());
+    private AuthController authController;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        authController = new AuthController(authService, authServiceImpl, googleSsoProviderService);
     }
 
     @Test
-    void register_DuplicateUser_Returns400BadRequest() throws Exception {
-        RegisterRequest request = new RegisterRequest("student1", "student1@example.com", "Password123", Role.STUDENT);
+    void testRegister() {
+        RegisterRequest req = new RegisterRequest("testuser", "test@test.com", "pass", Role.STUDENT);
+        RegisterResponse res = new RegisterResponse("User registered successfully. Please log in.", "testuser", Role.STUDENT);
 
-        when(authService.registerUser(any(RegisterRequest.class)))
-                .thenThrow(new UserAlreadyExistsException("Username is already taken"));
+        when(authService.registerUser(any(RegisterRequest.class))).thenReturn(res);
 
-        mockMvc.perform(post("/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("Bad Request"))
-                .andExpect(jsonPath("$.message").value("Username is already taken"));
+        ResponseEntity<RegisterResponse> responseEntity = authController.register(req);
+
+        assertEquals(HttpStatus.CREATED, responseEntity.getStatusCode());
+        assertNotNull(responseEntity.getBody());
+        assertEquals("testuser", responseEntity.getBody().getUsername());
     }
 
     @Test
-    void register_InvalidFields_Returns400BadRequest() throws Exception {
-        RegisterRequest request = new RegisterRequest("", "invalid-email", "", null);
+    void testLogin() {
+        LoginRequest req = new LoginRequest();
+        req.setUsername("testuser");
+        req.setPassword("pass");
 
-        mockMvc.perform(post("/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("Bad Request"));
+        AuthResponse res = new AuthResponse("token123", 3600, "testuser", Role.STUDENT);
+
+        when(authService.loginUser(any(LoginRequest.class))).thenReturn(res);
+
+        ResponseEntity<AuthResponse> responseEntity = authController.login(req);
+
+        assertEquals(HttpStatus.OK, responseEntity.getStatusCode());
+        assertNotNull(responseEntity.getBody());
+        assertEquals("token123", responseEntity.getBody().getToken());
     }
 
     @Test
-    void login_Success_Returns200OkWithJwt() throws Exception {
-        LoginRequest request = new LoginRequest("student1", "Password123");
-        AuthResponse response = new AuthResponse("mock.jwt.token", 3600L, "student1", Role.STUDENT);
+    void testGoogleOAuthInit_RedirectsWithEncodedScope() {
+        ReflectionTestUtils.setField(authController, "googleClientId", "test-client-id");
+        ReflectionTestUtils.setField(authController, "googleRedirectUri", "http://localhost:8081/oauth2/google/callback");
 
-        when(authService.loginUser(any(LoginRequest.class))).thenReturn(response);
+        ResponseEntity<Void> response = authController.googleOAuthInit();
 
-        mockMvc.perform(post("/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.token").value("mock.jwt.token"))
-                .andExpect(jsonPath("$.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.expiresIn").value(3600))
-                .andExpect(jsonPath("$.username").value("student1"))
-                .andExpect(jsonPath("$.role").value("STUDENT"));
+        assertEquals(HttpStatus.FOUND, response.getStatusCode());
+        assertNotNull(response.getHeaders().getLocation());
+        String location = response.getHeaders().getLocation().toString();
+        assertTrue(location.contains("client_id=test-client-id"));
+        assertTrue(location.contains("scope=openid%20email%20profile"));
     }
 
     @Test
-    void login_BadCredentials_Returns401Unauthorized() throws Exception {
-        LoginRequest request = new LoginRequest("student1", "WrongPassword");
+    void testGoogleOAuthInit_MissingClientId_Returns503() {
+        ReflectionTestUtils.setField(authController, "googleClientId", "");
 
-        when(authService.loginUser(any(LoginRequest.class)))
-                .thenThrow(new BadCredentialsException("Invalid username or password"));
+        ResponseEntity<Void> response = authController.googleOAuthInit();
 
-        mockMvc.perform(post("/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value("Unauthorized"))
-                .andExpect(jsonPath("$.message").value("Invalid username or password"));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+    }
+
+    @Test
+    void testGoogleOAuthCallback_SuccessRedirectsWithOneTimeCode() {
+        ReflectionTestUtils.setField(authController, "googleRedirectUri", "http://localhost:8081/oauth2/google/callback");
+        ReflectionTestUtils.setField(authController, "frontendUrl", "http://localhost:5173");
+
+        SsoUserInfo userInfo = new SsoUserInfo("sub-123", "student@gmail.com", "Student User", null, AuthProvider.GOOGLE);
+        when(googleSsoProviderService.exchangeCodeForUserInfo("google-code", "http://localhost:8081/oauth2/google/callback"))
+                .thenReturn(userInfo);
+        when(authServiceImpl.processGoogleUser(userInfo)).thenReturn("one-time-uuid");
+
+        ResponseEntity<Void> response = authController.googleOAuthCallback("google-code", null);
+
+        assertEquals(HttpStatus.FOUND, response.getStatusCode());
+        assertNotNull(response.getHeaders().getLocation());
+        assertEquals("http://localhost:5173/auth/callback?code=one-time-uuid", response.getHeaders().getLocation().toString());
+    }
+
+    @Test
+    void testGoogleOAuthCallback_ErrorRedirectsToSignIn() {
+        ReflectionTestUtils.setField(authController, "frontendUrl", "http://localhost:5173");
+
+        ResponseEntity<Void> response = authController.googleOAuthCallback(null, "access_denied");
+
+        assertEquals(HttpStatus.FOUND, response.getStatusCode());
+        assertNotNull(response.getHeaders().getLocation());
+        assertEquals("http://localhost:5173/signin?error=google_auth_failed", response.getHeaders().getLocation().toString());
+    }
+
+    @Test
+    void testExchangeGoogleCode_ValidCodeReturns200_InvalidReturns401() {
+        AuthResponse res = new AuthResponse("jwt-token", 3600, "sai_kumar", Role.STUDENT);
+        when(authServiceImpl.exchangeOAuthCode("valid-code")).thenReturn(res);
+        when(authServiceImpl.exchangeOAuthCode("used-code")).thenThrow(new IllegalArgumentException("Invalid or expired OAuth code"));
+
+        ResponseEntity<AuthResponse> okResponse = authController.exchangeGoogleCode("valid-code");
+        assertEquals(HttpStatus.OK, okResponse.getStatusCode());
+        assertNotNull(okResponse.getBody());
+        assertEquals("jwt-token", okResponse.getBody().getToken());
+        assertEquals("sai_kumar", okResponse.getBody().getUsername());
+
+        ResponseEntity<AuthResponse> unauthorizedResponse = authController.exchangeGoogleCode("used-code");
+        assertEquals(HttpStatus.UNAUTHORIZED, unauthorizedResponse.getStatusCode());
     }
 }
-

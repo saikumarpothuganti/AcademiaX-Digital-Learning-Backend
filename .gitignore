@@ -10,3 +10,10 @@ target/
 .env.*
 !.env.example
 **/.env
+*.sql
+*.dump
+*.bak
+*.backup
+backups/
+*.pem
+*.key

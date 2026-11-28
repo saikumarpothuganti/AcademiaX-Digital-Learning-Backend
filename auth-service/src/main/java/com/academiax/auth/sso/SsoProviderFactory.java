@@ -6,6 +6,10 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Factory for SSO provider services.
+ * Only GOOGLE is supported after Microsoft SSO removal.
+ */
 @Component
 public class SsoProviderFactory {
 

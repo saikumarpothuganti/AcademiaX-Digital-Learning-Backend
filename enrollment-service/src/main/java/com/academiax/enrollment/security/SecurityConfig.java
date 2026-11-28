@@ -60,11 +60,12 @@ public class SecurityConfig {
                 .accessDeniedHandler(customAccessDeniedHandler())
             )
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/health").permitAll()
+                .requestMatchers("/health", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers(HttpMethod.POST, "/").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
                 .requestMatchers(HttpMethod.GET, "/me").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
-                .requestMatchers(HttpMethod.DELETE, "/{id:[0-9]+}").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
-                .requestMatchers(HttpMethod.GET, "/{id:[0-9]+}").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
+                .requestMatchers(HttpMethod.GET, "/").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/{id:[0-9]+}").hasAnyAuthority("ROLE_STUDENT", "STUDENT", "ROLE_ADMIN", "ADMIN")
+                .requestMatchers(HttpMethod.GET, "/{id:[0-9]+}").hasAnyAuthority("ROLE_STUDENT", "STUDENT", "ROLE_ADMIN", "ADMIN")
                 .anyRequest().authenticated()
             );
 

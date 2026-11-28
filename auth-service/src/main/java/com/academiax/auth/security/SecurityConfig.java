@@ -14,6 +14,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+/**
+ * Security configuration for Auth Service.
+ * Auth Service issues JWTs — it does NOT validate them as a resource server.
+ * All auth endpoints (login, register, OAuth2 callbacks) are publicly accessible.
+ */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
@@ -41,13 +46,21 @@ public class SecurityConfig {
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/register", "/login", "/health", "/forgot-password", "/reset-password", "/verify-email", "/oauth2/**", "/logout").permitAll()
-                .requestMatchers("/student/**").hasAnyAuthority("ROLE_STUDENT", "STUDENT")
-                .requestMatchers("/instructor/**").hasAnyAuthority("ROLE_INSTRUCTOR", "INSTRUCTOR")
-                .requestMatchers("/admin/**").hasAnyAuthority("ROLE_ADMIN", "ADMIN")
-                .anyRequest().authenticated()
-            )
-            .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(new KeycloakJwtAuthenticationConverter())));
+                // All auth-service endpoints are public — this service issues tokens, not validates them
+                .requestMatchers(
+                    "/register",
+                    "/login",
+                    "/logout",
+                    "/health",
+                    "/forgot-password",
+                    "/reset-password",
+                    "/verify-email",
+                    "/oauth2/**",      // Google OAuth2 redirect flow
+                    "/test/**",        // Health/test endpoints
+                    "/actuator/**"
+                ).permitAll()
+                .anyRequest().permitAll() // Auth service issues tokens — all endpoints public
+            );
 
         http.addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class);
 

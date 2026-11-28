@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@org.junit.jupiter.api.Disabled("Disabled legacy local JWT tests")
+// Re-enabled for native JWT security verification
 class PaymentControllerSecurityTests {
 
     @Autowired

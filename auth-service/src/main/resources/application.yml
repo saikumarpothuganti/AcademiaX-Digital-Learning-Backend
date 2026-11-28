@@ -2,11 +2,6 @@ server:
   port: 8081
 
 spring:
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: http://localhost:8085/realms/academiax
   application:
     name: auth-service
   datasource:
@@ -31,7 +26,11 @@ eureka:
 
 jwt:
   secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
-  expiration-ms: 3600000
+  expiration-ms: ${JWT_EXPIRATION_MS:3600000}
 
-
-
+app:
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+    client-secret: ${GOOGLE_CLIENT_SECRET:}
+    redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8081/oauth2/google/callback}
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
